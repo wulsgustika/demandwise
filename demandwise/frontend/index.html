@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DemandWise — Asisten Toko Sembako & UMKM</title>
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Toast notification -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- Mobile backdrop -->
+  <div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div>
+
+  <!-- Halaman Login (tampil pertama kali saat aplikasi dibuka jika belum ada sesi) -->
+  <section id="loginView" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand-panel">
+        <img src="assets/logo_bulat.png" alt="DemandWise" class="login-logo" />
+        <div class="login-brand-name">DemandWise</div>
+        <p class="login-tagline">Tahu kapan harus belanja, tahu harga jual terbaik, dan tahu berapa untung toko Anda.</p>
+        <ul class="login-features">
+          <li>Stok aman, hampir habis &amp; kedaluwarsa terpantau</li>
+          <li>Saran &amp; rencana belanja terhubung ke supplier WA</li>
+          <li>Prediksi harga produk &amp; laporan untung rugi bulanan</li>
+        </ul>
+        <div class="login-footer">Asisten Pintar Toko Sembako &amp; Kelontong</div>
+      </div>
+      <div class="login-form-panel">
+        <div class="login-panel-head">
+          <div>
+            <h2 id="loginPanelTitle">Selamat datang</h2>
+            <p class="muted-text" id="loginPanelSub">Masuk untuk mengelola toko sembako Anda.</p>
+          </div>
+        </div>
+
+        <div id="authAlert" class="auth-alert" hidden></div>
+
+        <div class="tabs-pill" id="loginTabs">
+          <button type="button" class="tab-btn active" data-login-tab="masuk">Masuk</button>
+          <button type="button" class="tab-btn" data-login-tab="daftar">Daftar Baru</button>
+        </div>
+
+        <form id="formLogin" class="stack-form" novalidate>
+          <div class="field">
+            <label for="loginUsername">Email atau nama pengguna</label>
+            <input id="loginUsername" type="text" placeholder="Contoh: pemilik atau berkahjaya@contoh.id" autocomplete="username" />
+          </div>
+          <div class="field">
+            <label for="loginPassword">Kata sandi</label>
+            <div class="pw-input-wrap">
+              <input id="loginPassword" type="password" placeholder="Masukkan kata sandi" autocomplete="current-password" />
+              <button type="button" class="pw-toggle-btn" data-toggle-pw="loginPassword" aria-label="Lihat atau sembunyikan kata sandi">Lihat</button>
+            </div>
+          </div>
+          <div class="login-row-options">
+            <label class="remember-check">
+              <input id="loginRemember" type="checkbox" checked />
+              <span>Ingat saya di perangkat ini</span>
+            </label>
+            <button type="button" id="btnOpenForgot" class="link-btn">Lupa kata sandi?</button>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Masuk</button>
+          <div class="divider-or"><span>atau</span></div>
+          <button type="button" id="btnQuickLogin" class="btn btn-secondary btn-block">
+            Masuk Langsung (Akun Contoh Toko Berkah Jaya)
+          </button>
+          <div class="demo-hint-text">Akun contoh: <b>pemilik</b> &middot; kata sandi: <b>demo123</b></div>
+        </form>
+
+        <form id="formRegister" class="stack-form" hidden novalidate>
+          <div class="grid-2">
+            <div class="field">
+              <label for="regNamaUsaha">Nama Toko</label>
+              <input id="regNamaUsaha" type="text" placeholder="Contoh: Toko Sinar Pagi" />
+            </div>
+            <div class="field">
+              <label for="regNamaPemilik">Nama Pemilik</label>
+              <input id="regNamaPemilik" type="text" placeholder="Contoh: Pak Budi" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="regEmail">Email</label>
+              <input id="regEmail" type="email" placeholder="nama@email.com" />
+            </div>
+            <div class="field">
+              <label for="regUsername">Nama Pengguna</label>
+              <input id="regUsername" type="text" placeholder="4-30 huruf, tanpa spasi" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="regPass">Kata Sandi</label>
+              <div class="pw-input-wrap">
+                <input id="regPass" type="password" placeholder="Minimal 6 karakter" />
+                <button type="button" class="pw-toggle-btn" data-toggle-pw="regPass">Lihat</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="regPassConfirm">Ulangi Kata Sandi</label>
+              <input id="regPassConfirm" type="password" placeholder="Ketik ulang kata sandi" />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Buat Akun &amp; Masuk</button>
+        </form>
+
+        <!-- Panel Lupa Kata Sandi -->
+        <div id="forgotPanel" class="stack-form" hidden>
+          <button type="button" id="btnBackToLogin" class="link-btn" style="align-self:flex-start;">&larr; Kembali ke Masuk</button>
+          <form id="formForgotRequest" class="stack-form" novalidate>
+            <div class="field">
+              <label for="resetEmail">Email akun terdaftar</label>
+              <div style="display:flex;gap:8px;">
+                <input id="resetEmail" type="email" placeholder="Contoh: berkahjaya@contoh.id" />
+                <button type="submit" class="btn" style="flex-shrink:0;">Kirim Kode</button>
+              </div>
+            </div>
+          </form>
+          <form id="formForgotReset" class="stack-form" novalidate>
+            <div class="field">
+              <label for="resetCode">Kode Verifikasi (6 angka)</label>
+              <input id="resetCode" type="text" maxlength="6" placeholder="Masukkan 6 angka" />
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="resetNewPass">Kata Sandi Baru</label>
+                <div class="pw-input-wrap">
+                  <input id="resetNewPass" type="password" placeholder="Minimal 6 karakter" />
+                  <button type="button" class="pw-toggle-btn" data-toggle-pw="resetNewPass">Lihat</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="resetConfirmPass">Ulangi Kata Sandi Baru</label>
+                <input id="resetConfirmPass" type="password" placeholder="Ketik ulang" />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">Simpan Kata Sandi Baru</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Kerangka Utama Aplikasi (Satu Layar / No Page Scroll di Laptop) -->
+  <div id="appShell" class="app-shell" style="display:none;">
+    <!-- Sidebar Kiri -->
+    <aside id="sidebar" class="sidebar" aria-label="Menu Utama">
+      <div class="sidebar-brand">
+        <img src="assets/logo_bulat.png" alt="Logo DemandWise" />
+        <div>
+          <div class="brand-name">DemandWise</div>
+          <div class="brand-tag">PREDICT &middot; STOCK &middot; GROW</div>
+        </div>
+      </div>
+
+      <div class="shop-card" id="sidebarShopCard">
+        <div class="shop-avatar" id="shopAvatar">T</div>
+        <div class="shop-meta">
+          <div class="shop-name" id="sidebarShopName">Toko Berkah Jaya</div>
+          <div class="shop-role" id="sidebarOwnerName">Pemilik Toko</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebarNav">
+        <!-- Diisi oleh app.js -->
+      </nav>
+
+      <div class="sidebar-sep"></div>
+
+      <div class="sidebar-bottom">
+        <button type="button" class="nav-btn" data-menu="Panduan" id="navPanduan">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </span>
+          <span class="nav-label">Cara Pakai</span>
+        </button>
+        <button type="button" class="nav-btn" id="btnOpenAccount">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>
+          </span>
+          <span class="nav-label">Akun Saya</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Konten Utama -->
+    <main class="main-area">
+      <!-- Bar Atas Khusus Mobile -->
+      <header class="mobile-topbar">
+        <button type="button" id="btnMobileMenu" class="btn-icon-only" aria-label="Buka Menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+        </button>
+        <div class="mobile-title">DemandWise</div>
+        <button type="button" id="btnMobileInfo" class="btn-info-pill">
+          <span>i</span> Info
+        </button>
+      </header>
+
+      <!-- Area Halaman Aktif -->
+      <div id="viewRoot" class="view-root"></div>
+    </main>
+  </div>
+
+  <!-- Modal / Dialog Reusable -->
+  <div id="modalOverlay" class="modal-overlay" hidden>
+    <div id="modalDialog" class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <h3 id="modalTitle">Judul</h3>
+        <button type="button" id="btnCloseModal" class="modal-close" aria-label="Tutup">&times;</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="js/data-dummy.js"></script>
+  <script src="js/api-adapter.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/export-excel.js"></script>
+  <script src="js/guides.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
