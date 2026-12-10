@@ -68,6 +68,11 @@
   function resetDemo() {
     state = global.DemandWiseDummy.createInitialState();
     saveState();
+    postApi("/koreksi", {
+      produkId: p.id,
+      koreksi: entry.koreksi,
+      alasan: entry.alasan
+    });
     return { ok: true, pesan: "Data contoh berhasil dikembalikan ke kondisi awal." };
   }
 
@@ -970,16 +975,9 @@
     if (!demo) {
       return { ok: false, pesan: "Akun contoh tidak tersedia." };
     }
-    if (!Array.isArray(s.products) || s.products.length === 0) {
-      const savedAccounts = s.accounts;
-      const fresh = global.DemandWiseDummy.createInitialState();
-      fresh.accounts = savedAccounts;
-      state = fresh;
-      saveState();
-    }
     applyAccountToUser(demo);
     writeSession(demo, remember !== false);
-    return { ok: true, pesan: `Masuk ke ${demo.namaUsaha} (Akun Contoh Demo).`, data: state.user };
+    return { ok: true, pesan: `Masuk ke ${demo.namaUsaha} (Akun Contoh Demo).`, data: s.user };
   }
 
   function registerAccount(payload) {

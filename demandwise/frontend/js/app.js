@@ -286,54 +286,25 @@
     const totalAlert = hampirHabis.length + dekatExp.length;
 
     root.innerHTML = `
-      <div class="hero-banner" style="padding:12px 16px;">
+      <div class="hero-banner">
         <div>
-          <div class="hero-date">${API.formatTanggalID(s.today)} &middot; Beranda Toko</div>
-          <h2 class="hero-greeting" style="font-size:1.18rem;margin:2px 0;">Selamat berjualan, ${esc(s.user.namaPemilik)}!</h2>
-          <div class="muted-text" style="font-size:0.8rem;">
-            ${totalAlert > 0 ? `Ada <b>${totalAlert} barang</b> yang perlu Anda perhatikan hari ini.` : "Kondisi stok dan pesanan toko Anda aman hari ini."}
-          </div>
+          <div class="hero-date">${API.formatTanggalID(s.today)} &middot; Ringkasan Hari Ini</div>
+          <h2 class="hero-greeting">Selamat berjualan, ${esc(s.user.namaPemilik)}!</h2>
         </div>
         <div class="hero-kpis">
+          <div class="hero-kpi">
+            <span>Uang masuk hari ini</span>
+            <strong>${API.formatRp(todaySale.penjualan)}</strong>
+          </div>
+          <div class="hero-kpi">
+            <span>Pembeli hari ini</span>
+            <strong>${todaySale.jumlahTransaksi} transaksi</strong>
+          </div>
+          <div class="hero-kpi">
+            <span>Stok perlu dicek</span>
+            <strong style="color:${totalAlert ? "var(--orange-dark)" : "var(--green-dark)"}">${totalAlert} barang</strong>
+          </div>
           <button type="button" class="btn-info-pill" data-info-key="Beranda"><span>i</span> Info</button>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;flex-shrink:0;">
-        <div class="stat-card" style="padding:12px 14px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <span class="stat-label" style="margin:0;">Total Penjualan</span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-          </div>
-          <div class="stat-value" style="font-size:1.15rem;">${API.formatRp(todaySale.penjualan)}</div>
-          <div class="stat-sub">Uang masuk hari ini</div>
-        </div>
-
-        <div class="stat-card" style="padding:12px 14px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <span class="stat-label" style="margin:0;">Jumlah Transaksi</span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.5 12h11l2-8H6.2"/></svg>
-          </div>
-          <div class="stat-value" style="font-size:1.15rem;">${todaySale.jumlahTransaksi} transaksi</div>
-          <div class="stat-sub">Pembeli hari ini</div>
-        </div>
-
-        <div class="stat-card" style="padding:12px 14px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <span class="stat-label" style="margin:0;">Barang Hampir Habis</span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${hampirHabis.length ? "var(--orange-dark)" : "var(--green-dark)"}" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          </div>
-          <div class="stat-value" style="font-size:1.15rem;color:${hampirHabis.length ? "var(--orange-dark)" : "var(--ink)"};">${hampirHabis.length} barang</div>
-          <div class="stat-sub">Perlu segera dibeli</div>
-        </div>
-
-        <div class="stat-card" style="padding:12px 14px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <span class="stat-label" style="margin:0;">Mendekati Kedaluwarsa</span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${dekatExp.length ? "var(--red-dark)" : "var(--green-dark)"}" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          </div>
-          <div class="stat-value" style="font-size:1.15rem;color:${dekatExp.length ? "var(--red-dark)" : "var(--ink)"};">${dekatExp.length} barang</div>
-          <div class="stat-sub">Perlu segera dijual</div>
         </div>
       </div>
 
