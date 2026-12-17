@@ -73,15 +73,27 @@ st.markdown(
     <style>
       [data-testid="stHeader"], [data-testid="stToolbar"],
       [data-testid="stDecoration"], footer {display:none !important;}
-      .block-container {padding:0 !important; max-width:100% !important;}
-      iframe {border:0 !important;}
+      html, body, [data-testid="stAppViewContainer"], .main, .block-container {
+        margin:0 !important;
+        padding:0 !important;
+        max-width:100% !important;
+        height:100vh !important;
+        overflow:hidden !important;
+      }
+      [data-testid="stAppViewContainer"] iframe {
+        position:fixed !important;
+        inset:0 !important;
+        width:100vw !important;
+        height:100vh !important;
+        border:0 !important;
+      }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
 try:
-    components.html(build_frontend_document(), height=950, scrolling=True)
+    components.html(build_frontend_document(), height=760, scrolling=False)
 except Exception as exc:
     st.error("Frontend DemandWise belum dapat dimuat.")
     st.exception(exc)

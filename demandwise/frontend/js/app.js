@@ -16,7 +16,14 @@
     isLoggedIn: false,
     menu: "Beranda",
     chartMetric: "penjualan", // 'penjualan' | 'untung' | 'terlaris'
-    chartPeriod: 30,          // 7 | 30 | 90
+    chartStartDate: null,     // ISO 'YYYY-MM-DD' awal rentang
+    chartEndDate: null,       // ISO 'YYYY-MM-DD' akhir rentang
+    chartDraftStart: null,    // draft awal di kalender
+    chartDraftEnd: null,      // draft akhir di kalender
+    chartPickStep: 0,         // 0 = siap pilih awal, 1 = menunggu klik akhir
+    chartCalOpen: false,
+    chartCalYear: null,
+    chartCalMonth: null,      // 0..11
     cart: {},                 // { productId: qty }
     posMethod: "Tunai",
     posCash: "",
@@ -28,6 +35,14 @@
     pesananTab: "berjalan",   // 'berjalan' | 'riwayat' | 'supplier'
     pesananPage: 1,
     riwayatFilterSup: "semua",
+    riwayatStartDate: "",     // "" = semua tanggal, atau "YYYY-MM-DD"
+    riwayatEndDate: "",
+    riwayatDraftStart: "",
+    riwayatDraftEnd: "",
+    riwayatPickStep: 0,
+    riwayatCalOpen: false,
+    riwayatCalYear: null,
+    riwayatCalMonth: null,
     riwayatPage: 1,
     hargaSearch: "",
     hargaKategori: "Semua",
@@ -140,12 +155,15 @@
     };
   }
 
-  function renderPageHeader(title, subtitle, menuKey, extraHtml) {
+  const SVG_ICON_VIEW = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+  const SVG_ICON_EDIT = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
+  const SVG_ICON_DELETE = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>`;
+
+  function renderPageHeader(title, _subtitle, menuKey, extraHtml) {
     return `
       <div class="page-header">
         <div class="page-title-wrap">
           <h1>${esc(title)}</h1>
-          <span class="page-sub">${esc(subtitle)}</span>
         </div>
         <div class="header-actions">
           ${extraHtml || ""}
@@ -215,11 +233,267 @@
   }
 
   // ------------------------------------------------------------------
+  // Helper Kalender Satu Tanggal (Grafik Beranda)
+  // ------------------------------------------------------------------
+  const NAMA_BULAN_ID = [
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+  ];
+  const HARI_PENDEK_ID = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+  let chartCalGlobalBound = false;
+
+  function formatISOLocal(year, monthIndex, day) {
+    return `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+
+  function parseISOLocal(iso) {
+    if (!iso || typeof iso !== "string") return null;
+    const parts = iso.split("-").map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return null;
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+
+  function getLocalTodayISO() {
+    const now = new Date();
+    return formatISOLocal(now.getFullYear(), now.getMonth(), now.getDate());
+  }
+
+  function getDefaultChartRange(state) {
+    const sales = Array.isArray(state && state.dailySales) ? state.dailySales : [];
+    const withData = sales
+      .filter((d) => Number(d.penjualan || 0) > 0 || Number(d.untungJualan || 0) > 0 || Number(d.jumlahTransaksi || 0) > 0)
+      .sort((a, b) => (a.tanggal < b.tanggal ? -1 : a.tanggal > b.tanggal ? 1 : 0));
+    if (withData.length > 0) {
+      const end = withData[withData.length - 1].tanggal;
+      const start = withData[Math.max(0, withData.length - 7)].tanggal;
+      return { start, end };
+    }
+    const today = getLocalTodayISO();
+    return { start: today, end: today };
+  }
+
+  function formatRangeLabelID(startISO, endISO) {
+    if (!startISO && !endISO) return "Semua Tanggal";
+    if (!startISO || !endISO || startISO === endISO) return API.formatTanggalID(startISO || endISO);
+    return `${API.formatTanggalID(startISO)} – ${API.formatTanggalID(endISO)}`;
+  }
+
+  function buildRangeCalendarHTML(dateSet, draftStart, draftEnd, opts) {
+    const year = opts.year;
+    const month = opts.month;
+    const prefix = opts.prefix; // 'cal' | 'riw'
+    const firstDayOfMonth = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const todayISO = getLocalTodayISO();
+
+    const currentYear = new Date().getFullYear();
+    let minYear = Math.min(currentYear - 5, year - 1);
+    let maxYear = Math.max(currentYear + 2, year + 1);
+    dateSet.forEach((iso) => {
+      const y = Number(String(iso).slice(0, 4));
+      if (!isNaN(y)) {
+        if (y < minYear) minYear = y;
+        if (y > maxYear) maxYear = y;
+      }
+    });
+
+    const yearOptions = [];
+    for (let y = minYear; y <= maxYear; y++) {
+      yearOptions.push(`<option value="${y}" ${y === year ? "selected" : ""}>${y}</option>`);
+    }
+    const monthOptions = NAMA_BULAN_ID.map(
+      (name, idx) => `<option value="${idx}" ${idx === month ? "selected" : ""}>${name}</option>`
+    ).join("");
+
+    const cells = [];
+    for (let i = 0; i < firstDayOfMonth; i++) {
+      cells.push(`<span class="cal-day cal-empty" aria-hidden="true"></span>`);
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = formatISOLocal(year, month, day);
+      const isStart = Boolean(draftStart && iso === draftStart);
+      const isEnd = Boolean(draftEnd && iso === draftEnd);
+      const inRange = Boolean(draftStart && draftEnd && iso > draftStart && iso < draftEnd);
+      const isToday = iso === todayISO;
+      const hasData = dateSet.has(iso);
+      const cls = [
+        "cal-day",
+        isStart || isEnd ? "is-selected" : "",
+        inRange ? "in-range" : "",
+        isToday ? "is-today" : "",
+        hasData ? "has-data" : ""
+      ]
+        .filter(Boolean)
+        .join(" ");
+      cells.push(
+        `<button type="button" class="${cls}" data-${prefix}-date="${iso}" aria-label="${day} ${NAMA_BULAN_ID[month]} ${year}">${day}</button>`
+      );
+    }
+
+    const noteText = draftStart
+      ? `Rentang: <b>${esc(formatRangeLabelID(draftStart, draftEnd || draftStart))}</b>`
+      : "Klik tanggal awal, lalu tanggal akhir";
+
+    return `
+      <div class="cal-head">
+        <button type="button" class="cal-nav-btn" data-${prefix}-nav="-1" aria-label="Bulan sebelumnya">&lsaquo;</button>
+        <div class="cal-selectors">
+          <select id="${prefix}MonthSelect" class="cal-select" aria-label="Pilih bulan">${monthOptions}</select>
+          <select id="${prefix}YearSelect" class="cal-select cal-year-select" aria-label="Pilih tahun">${yearOptions.join("")}</select>
+        </div>
+        <button type="button" class="cal-nav-btn" data-${prefix}-nav="1" aria-label="Bulan berikutnya">&rsaquo;</button>
+      </div>
+      <div class="cal-weekdays" aria-hidden="true">
+        ${HARI_PENDEK_ID.map((h) => `<span>${h}</span>`).join("")}
+      </div>
+      <div class="cal-grid">
+        ${cells.join("")}
+      </div>
+      <div class="cal-draft-note">${noteText}</div>
+      <div class="cal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" id="${prefix}ResetBtn">${opts.resetLabel || "Atur Ulang"}</button>
+        <button type="button" class="btn btn-sm btn-primary" id="${prefix}ApplyBtn">Terapkan</button>
+      </div>
+    `;
+  }
+
+  function bindChartDatePicker(root, salesDateSet, defaultRange) {
+    const picker = root.querySelector("#chartDatePicker");
+    const trigger = root.querySelector("#chartDateTrigger");
+    const popover = root.querySelector("#chartCalPopover");
+    if (!picker || !trigger || !popover) return;
+
+    function syncPopover() {
+      popover.innerHTML = buildRangeCalendarHTML(salesDateSet, uiState.chartDraftStart, uiState.chartDraftEnd, {
+        year: uiState.chartCalYear,
+        month: uiState.chartCalMonth,
+        prefix: "cal",
+        resetLabel: "Atur Ulang"
+      });
+      bindPopoverInner();
+    }
+
+    function setOpen(open) {
+      uiState.chartCalOpen = open;
+      popover.hidden = !open;
+      trigger.classList.toggle("is-open", open);
+      trigger.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+
+    function bindPopoverInner() {
+      const monthSel = popover.querySelector("#calMonthSelect");
+      const yearSel = popover.querySelector("#calYearSelect");
+      if (monthSel) monthSel.onchange = () => { uiState.chartCalMonth = Number(monthSel.value); syncPopover(); };
+      if (yearSel) yearSel.onchange = () => { uiState.chartCalYear = Number(yearSel.value); syncPopover(); };
+      popover.querySelectorAll("[data-cal-nav]").forEach((btn) => {
+        btn.onclick = () => {
+          const next = new Date(uiState.chartCalYear, uiState.chartCalMonth + Number(btn.dataset.calNav), 1);
+          uiState.chartCalYear = next.getFullYear();
+          uiState.chartCalMonth = next.getMonth();
+          syncPopover();
+        };
+      });
+      popover.querySelectorAll("[data-cal-date]").forEach((btn) => {
+        btn.onclick = () => {
+          const iso = btn.dataset.calDate;
+          if (uiState.chartPickStep === 0 || !uiState.chartDraftStart) {
+            uiState.chartDraftStart = iso;
+            uiState.chartDraftEnd = iso;
+            uiState.chartPickStep = 1;
+          } else {
+            if (iso < uiState.chartDraftStart) {
+              uiState.chartDraftEnd = uiState.chartDraftStart;
+              uiState.chartDraftStart = iso;
+            } else {
+              uiState.chartDraftEnd = iso;
+            }
+            uiState.chartPickStep = 0;
+          }
+          syncPopover();
+        };
+      });
+      const resetBtn = popover.querySelector("#calResetBtn");
+      if (resetBtn) {
+        resetBtn.onclick = () => {
+          const parsed = parseISOLocal(defaultRange.end) || new Date();
+          uiState.chartStartDate = defaultRange.start;
+          uiState.chartEndDate = defaultRange.end;
+          uiState.chartDraftStart = defaultRange.start;
+          uiState.chartDraftEnd = defaultRange.end;
+          uiState.chartPickStep = 0;
+          uiState.chartCalYear = parsed.getFullYear();
+          uiState.chartCalMonth = parsed.getMonth();
+          uiState.chartCalOpen = false;
+          renderBeranda(root);
+        };
+      }
+      const applyBtn = popover.querySelector("#calApplyBtn");
+      if (applyBtn) {
+        applyBtn.onclick = () => {
+          uiState.chartStartDate = uiState.chartDraftStart || defaultRange.start;
+          uiState.chartEndDate = uiState.chartDraftEnd || uiState.chartStartDate;
+          uiState.chartPickStep = 0;
+          uiState.chartCalOpen = false;
+          renderBeranda(root);
+        };
+      }
+    }
+
+    popover.addEventListener("click", (e) => e.stopPropagation());
+
+    trigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = !uiState.chartCalOpen;
+      if (willOpen) {
+        uiState.chartDraftStart = uiState.chartStartDate;
+        uiState.chartDraftEnd = uiState.chartEndDate;
+        uiState.chartPickStep = 0;
+        const parsed = parseISOLocal(uiState.chartEndDate) || new Date();
+        uiState.chartCalYear = parsed.getFullYear();
+        uiState.chartCalMonth = parsed.getMonth();
+        syncPopover();
+      }
+      setOpen(willOpen);
+    });
+
+    bindPopoverInner();
+
+    if (!chartCalGlobalBound) {
+      chartCalGlobalBound = true;
+      document.addEventListener("click", (e) => {
+        if (!uiState.chartCalOpen) return;
+        const activePicker = document.getElementById("chartDatePicker");
+        if (activePicker && e.target.isConnected && !activePicker.contains(e.target)) {
+          uiState.chartCalOpen = false;
+          const activePopover = document.getElementById("chartCalPopover");
+          const activeTrigger = document.getElementById("chartDateTrigger");
+          if (activePopover) activePopover.hidden = true;
+          if (activeTrigger) {
+            activeTrigger.classList.remove("is-open");
+            activeTrigger.setAttribute("aria-expanded", "false");
+          }
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && uiState.chartCalOpen) {
+          uiState.chartCalOpen = false;
+          const activePopover = document.getElementById("chartCalPopover");
+          const activeTrigger = document.getElementById("chartDateTrigger");
+          if (activePopover) activePopover.hidden = true;
+          if (activeTrigger) {
+            activeTrigger.classList.remove("is-open");
+            activeTrigger.setAttribute("aria-expanded", "false");
+          }
+        }
+      });
+    }
+  }
+
+  // ------------------------------------------------------------------
   // 1. BERANDA (Sederhana, tidak mengulang menu sidebar, grafik interaktif)
   // ------------------------------------------------------------------
   function renderBeranda(root) {
     const s = API.getState();
-    const todaySale = s.dailySales.find((d) => d.tanggal === s.today) || { penjualan: 0, jumlahTransaksi: 0 };
     const stokItems = API.getStockItems();
     const hampirHabis = stokItems.filter((x) => x.kategoriStok === "hampir_habis");
     const dekatExp = stokItems.filter((x) => x.kategoriStok === "mendekati_kedaluwarsa").sort((a, b) => a.sisaHariExp - b.sisaHariExp);
@@ -283,27 +557,30 @@
       }
     }
 
-    const totalAlert = hampirHabis.length + dekatExp.length;
+    const tanggalHariIni = API.formatTanggalHariIniID();
+    const defaultRange = getDefaultChartRange(s);
+    if (!uiState.chartStartDate) uiState.chartStartDate = defaultRange.start;
+    if (!uiState.chartEndDate) uiState.chartEndDate = defaultRange.end;
+    if (!uiState.chartDraftStart) uiState.chartDraftStart = uiState.chartStartDate;
+    if (!uiState.chartDraftEnd) uiState.chartDraftEnd = uiState.chartEndDate;
+    const draftParsed = parseISOLocal(uiState.chartDraftEnd) || parseISOLocal(uiState.chartEndDate) || new Date();
+    if (uiState.chartCalYear === null) uiState.chartCalYear = draftParsed.getFullYear();
+    if (uiState.chartCalMonth === null) uiState.chartCalMonth = draftParsed.getMonth();
+
+    const salesDateSet = new Set(
+      (s.dailySales || [])
+        .filter((d) => Number(d.penjualan || 0) > 0 || Number(d.untungJualan || 0) > 0 || Number(d.jumlahTransaksi || 0) > 0)
+        .map((d) => d.tanggal)
+    );
+    const activeDateLabel = formatRangeLabelID(uiState.chartStartDate, uiState.chartEndDate);
 
     root.innerHTML = `
       <div class="hero-banner">
-        <div>
-          <div class="hero-date">${API.formatTanggalID(s.today)} &middot; Ringkasan Hari Ini</div>
+        <div class="hero-main">
           <h2 class="hero-greeting">Selamat berjualan, ${esc(s.user.namaPemilik)}!</h2>
         </div>
-        <div class="hero-kpis">
-          <div class="hero-kpi">
-            <span>Uang masuk hari ini</span>
-            <strong>${API.formatRp(todaySale.penjualan)}</strong>
-          </div>
-          <div class="hero-kpi">
-            <span>Pembeli hari ini</span>
-            <strong>${todaySale.jumlahTransaksi} transaksi</strong>
-          </div>
-          <div class="hero-kpi">
-            <span>Stok perlu dicek</span>
-            <strong style="color:${totalAlert ? "var(--orange-dark)" : "var(--green-dark)"}">${totalAlert} barang</strong>
-          </div>
+        <div class="hero-right">
+          <div class="hero-date">${esc(tanggalHariIni)} &middot; Ringkasan Hari Ini</div>
           <button type="button" class="btn-info-pill" data-info-key="Beranda"><span>i</span> Info</button>
         </div>
       </div>
@@ -316,10 +593,17 @@
               <button type="button" class="tab-btn ${uiState.chartMetric === "untung" ? "active" : ""}" data-metric="untung">Untung Jualan</button>
               <button type="button" class="tab-btn ${uiState.chartMetric === "terlaris" ? "active" : ""}" data-metric="terlaris">Barang Terlaris</button>
             </div>
-            <div class="tabs-pill" id="chartPeriodTabs" ${uiState.chartMetric === "terlaris" ? "hidden" : ""}>
-              <button type="button" class="tab-btn ${uiState.chartPeriod === 7 ? "active" : ""}" data-period="7">7 Hari</button>
-              <button type="button" class="tab-btn ${uiState.chartPeriod === 30 ? "active" : ""}" data-period="30">30 Hari</button>
-              <button type="button" class="tab-btn ${uiState.chartPeriod === 90 ? "active" : ""}" data-period="90">3 Bulan</button>
+            <div class="chart-date-picker" id="chartDatePicker">
+              <button type="button" class="chart-date-trigger ${uiState.chartCalOpen ? "is-open" : ""}" id="chartDateTrigger" aria-haspopup="dialog" aria-expanded="${uiState.chartCalOpen ? "true" : "false"}">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="18" rx="3"/>
+                  <path d="M16 2v4M8 2v4M3 10h18"/>
+                </svg>
+                <span>${esc(activeDateLabel)}</span>
+              </button>
+              <div class="chart-cal-popover" id="chartCalPopover" role="dialog" aria-label="Pilih rentang tanggal grafik" ${uiState.chartCalOpen ? "" : "hidden"}>
+                ${buildRangeCalendarHTML(salesDateSet, uiState.chartDraftStart, uiState.chartDraftEnd, { year: uiState.chartCalYear, month: uiState.chartCalMonth, prefix: "cal", resetLabel: "Atur Ulang" })}
+              </div>
             </div>
           </div>
           <div id="berandaChartHost" class="chart-body"></div>
@@ -342,7 +626,6 @@
                       <div class="task-title">${esc(t.title)}</div>
                       <span class="badge ${t.badgeTone}">${esc(t.badge)}</span>
                     </div>
-                    <div class="task-desc">${esc(t.desc)}</div>
                     <div>
                       <button type="button" class="btn btn-sm btn-primary" data-task-idx="${i}">${esc(t.btnLabel)}</button>
                     </div>
@@ -361,7 +644,8 @@
       dailySales: s.dailySales,
       products: s.products,
       metric: uiState.chartMetric,
-      periodDays: uiState.chartPeriod,
+      startDate: uiState.chartStartDate,
+      endDate: uiState.chartEndDate,
       formatRp: API.formatRp,
       formatRpShort: API.formatRpShort
     });
@@ -369,16 +653,12 @@
     root.querySelectorAll("[data-metric]").forEach((b) => {
       b.addEventListener("click", () => {
         uiState.chartMetric = b.dataset.metric;
+        uiState.chartCalOpen = false;
         renderBeranda(root);
       });
     });
 
-    root.querySelectorAll("[data-period]").forEach((b) => {
-      b.addEventListener("click", () => {
-        uiState.chartPeriod = Number(b.dataset.period);
-        renderBeranda(root);
-      });
-    });
+    bindChartDatePicker(root, salesDateSet, defaultRange);
 
     root.querySelectorAll("[data-task-idx]").forEach((b) => {
       b.addEventListener("click", () => {
@@ -394,7 +674,6 @@
   function renderJual(root) {
     const s = API.getState();
     const products = s.products;
-    const topProducts = [...products].sort((a, b) => b.terjual30Hari - a.terjual30Hari).slice(0, 6);
 
     const cartEntries = Object.entries(uiState.cart)
       .map(([pid, qty]) => {
@@ -425,22 +704,6 @@
               <input id="posQtyAdd" type="number" min="1" value="1" />
             </div>
             <button type="button" id="btnPosAdd" class="btn btn-primary">Tambah</button>
-          </div>
-
-          <div>
-            <div class="muted-text" style="margin-bottom:6px;font-weight:600;">Paling Sering Dibeli (tekan untuk tambah 1):</div>
-            <div class="quick-products">
-              ${topProducts
-                .map(
-                  (p) => `
-                <button type="button" class="quick-prod-btn" data-quick-add="${p.id}" ${p.stok <= 0 ? "disabled" : ""}>
-                  <div class="qp-name">${esc(p.nama)}</div>
-                  <div class="qp-price">${API.formatRp(p.hargaJual)} &middot; sisa ${p.stok}</div>
-                </button>
-              `
-                )
-                .join("")}
-            </div>
           </div>
 
           <div style="margin-top:auto;border-top:1px solid var(--line);padding-top:8px;">
@@ -506,8 +769,8 @@
               </div>
             </div>
             <div class="field">
-              <label for="posCashInput">${uiState.posMethod === "Tunai" ? "Uang Diterima (Rp)" : "Pembayaran Pas"}</label>
-              <input id="posCashInput" type="number" min="0" placeholder="Contoh: 100000" value="${esc(uiState.posCash)}" ${uiState.posMethod !== "Tunai" ? "disabled" : ""} />
+              <label for="posCashInput">${uiState.posMethod === "Tunai" ? "Uang Diterima (Rp)" : `Nominal ${esc(uiState.posMethod)} (Rp)`}</label>
+              <input id="posCashInput" type="number" min="0" placeholder="${uiState.posMethod === "Tunai" ? "Contoh: 100000" : "Otomatis sesuai total"}" value="${uiState.posMethod === "Tunai" ? esc(uiState.posCash) : total > 0 ? total : ""}" />
             </div>
           </div>
 
@@ -518,7 +781,9 @@
                   ? kembalian >= 0
                     ? `<span style="color:var(--green-dark);font-weight:700;">Uang Kembalian: ${API.formatRp(kembalian)}</span>`
                     : `<span style="color:var(--red-dark);font-weight:700;">Uang masih kurang ${API.formatRp(Math.abs(kembalian))}</span>`
-                  : `<span class="muted-text">Stok otomatis berkurang setelah disimpan.</span>`
+                  : uiState.posMethod !== "Tunai" && total > 0
+                    ? `<span style="color:var(--primary-700);font-weight:700;">Pembayaran pas via ${esc(uiState.posMethod)}: ${API.formatRp(total)}</span>`
+                    : ""
               }
             </div>
             <button type="button" id="btnPosSave" class="btn btn-primary" ${!cartEntries.length ? "disabled" : ""}>Simpan Penjualan</button>
@@ -547,9 +812,6 @@
       addQtyToCart(pid, qty);
     });
 
-    root.querySelectorAll("[data-quick-add]").forEach((btn) => {
-      btn.addEventListener("click", () => addQtyToCart(Number(btn.dataset.quickAdd), 1));
-    });
     root.querySelectorAll("[data-cart-inc]").forEach((btn) => {
       btn.addEventListener("click", () => addQtyToCart(Number(btn.dataset.cartInc), 1));
     });
@@ -569,6 +831,9 @@
     root.querySelectorAll("[data-pos-method]").forEach((btn) => {
       btn.addEventListener("click", () => {
         uiState.posMethod = btn.dataset.posMethod;
+        if (uiState.posMethod !== "Tunai") {
+          uiState.posCash = total > 0 ? String(total) : "";
+        }
         renderJual(root);
       });
     });
@@ -633,34 +898,16 @@
         `<button type="button" id="btnTambahBarang" class="btn btn-primary">+ Tambah Barang</button>`
       )}
 
-      <div class="grid-4">
-        <div class="stat-card clickable ${uiState.stokFilter === "semua" ? "active-filter" : ""}" data-stok-cat="semua">
-          <div class="stat-label">Semua Barang</div>
-          <div class="stat-value">${sum.semua}</div>
-          <div class="stat-sub">Seluruh jenis barang toko</div>
+      <div class="toolbar-row" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div class="tabs-pill" id="stokCategoryTabs">
+          <button type="button" class="tab-btn ${uiState.stokFilter === "semua" ? "active" : ""}" data-stok-cat="semua">Semua Barang</button>
+          <button type="button" class="tab-btn ${uiState.stokFilter === "aman" ? "active" : ""}" data-stok-cat="aman">Stok Aman</button>
+          <button type="button" class="tab-btn ${uiState.stokFilter === "hampir_habis" ? "active" : ""}" data-stok-cat="hampir_habis">Hampir Habis</button>
+          <button type="button" class="tab-btn ${uiState.stokFilter === "mendekati_kedaluwarsa" ? "active" : ""}" data-stok-cat="mendekati_kedaluwarsa">Mendekati Kedaluwarsa</button>
         </div>
-        <div class="stat-card hijau clickable ${uiState.stokFilter === "aman" ? "active-filter" : ""}" data-stok-cat="aman">
-          <div class="stat-label">Stok Aman</div>
-          <div class="stat-value">${sum.aman}</div>
-          <div class="stat-sub">Persediaan masih mencukupi</div>
-        </div>
-        <div class="stat-card oranye clickable ${uiState.stokFilter === "hampir_habis" ? "active-filter" : ""}" data-stok-cat="hampir_habis">
-          <div class="stat-label">Hampir Habis</div>
-          <div class="stat-value">${sum.hampirHabis}</div>
-          <div class="stat-sub">Mendekati batas minimum</div>
-        </div>
-        <div class="stat-card merah clickable ${uiState.stokFilter === "mendekati_kedaluwarsa" ? "active-filter" : ""}" data-stok-cat="mendekati_kedaluwarsa">
-          <div class="stat-label">Mendekati Kedaluwarsa</div>
-          <div class="stat-value">${sum.mendekatiKedaluwarsa}</div>
-          <div class="stat-sub">Masa simpan &le; 30 hari</div>
-        </div>
-      </div>
-
-      <div class="toolbar-row">
         <div class="search-input-wrap">
           <input id="stokSearchInput" type="text" placeholder="Cari nama atau jenis barang..." value="${esc(uiState.stokSearch)}" />
         </div>
-        <div class="muted-text">Klik salah satu kotak di atas untuk melihat kategori stok tertentu.</div>
       </div>
 
       <div class="card table-card">
@@ -674,6 +921,7 @@
                 <th>Tanggal Kedaluwarsa</th>
                 <th>Kondisi Stok</th>
                 <th>Tindakan Cepat</th>
+                <th style="text-align:center;">Kelola</th>
               </tr>
             </thead>
             <tbody>
@@ -712,11 +960,35 @@
                               <div class="muted-text" style="font-size:0.74rem;margin-top:2px;">${stokKet}</div>
                             </td>
                             <td>${actionHtml}</td>
+                            <td>
+                              <div class="action-icon-group">
+                                <button type="button" class="btn-icon-action is-view" data-stok-view="${item.id}" title="Lihat Detail" aria-label="Lihat detail ${esc(item.nama)}">
+                                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
+                                    <circle cx="12" cy="12" r="3"/>
+                                  </svg>
+                                </button>
+                                <button type="button" class="btn-icon-action is-edit" data-stok-edit="${item.id}" title="Edit Barang" aria-label="Edit ${esc(item.nama)}">
+                                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 20h9"/>
+                                    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                                  </svg>
+                                </button>
+                                <button type="button" class="btn-icon-action is-delete" data-stok-delete="${item.id}" title="Hapus Barang" aria-label="Hapus ${esc(item.nama)}">
+                                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3 6h18"/>
+                                    <path d="M8 6V4h8v2"/>
+                                    <path d="M19 6l-1 14H6L5 6"/>
+                                    <path d="M10 11v6M14 11v6"/>
+                                  </svg>
+                                </button>
+                              </div>
+                            </td>
                           </tr>
                         `;
                       })
                       .join("")
-                  : `<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--muted);">Tidak ada barang pada kategori ini.</td></tr>`
+                  : `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--muted);">Tidak ada barang pada kategori ini.</td></tr>`
               }
             </tbody>
           </table>
@@ -761,6 +1033,149 @@
         uiState.stokPage++;
         renderStok(root);
       }
+    });
+
+    root.querySelectorAll("[data-stok-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = Number(btn.dataset.stokView);
+        const item = items.find((x) => x.id === pid);
+        if (!item) return;
+        const info = badgeInfo[item.kategoriStok];
+        openModal(
+          `Detail Barang`,
+          `
+            <div class="detail-grid">
+              <div><span class="muted-text">Kode</span><div><b>${esc(item.kode)}</b></div></div>
+              <div><span class="muted-text">Kondisi Stok</span><div><span class="badge ${info.tone}">${info.label}</span></div></div>
+              <div><span class="muted-text">Nama Barang</span><div><b>${esc(item.nama)}</b></div></div>
+              <div><span class="muted-text">Kategori</span><div>${esc(item.kategori)}</div></div>
+              <div><span class="muted-text">Pemasok</span><div>${esc(item.namaSupplier)}</div></div>
+              <div><span class="muted-text">Sisa Stok</span><div><b>${item.stok} ${esc(item.satuan)}</b> (min. ${item.stokMin} ${esc(item.satuan)})</div></div>
+              <div><span class="muted-text">Harga Beli</span><div>${API.formatRp(item.hargaBeli)}</div></div>
+              <div><span class="muted-text">Harga Jual</span><div><b>${API.formatRp(item.hargaJual)}</b></div></div>
+              <div><span class="muted-text">Tanggal Kedaluwarsa</span><div>${esc(API.formatTanggalID(item.expTerdekat))}</div></div>
+              <div><span class="muted-text">Terjual 30 Hari</span><div>${item.terjual30Hari} ${esc(item.satuan)}</div></div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+              <button type="button" class="btn btn-primary" id="btnCloseDetailStok">Tutup</button>
+            </div>
+          `
+        );
+        document.getElementById("btnCloseDetailStok").addEventListener("click", closeModal);
+      });
+    });
+
+    root.querySelectorAll("[data-stok-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = Number(btn.dataset.stokEdit);
+        const item = items.find((x) => x.id === pid);
+        if (!item) return;
+        const s = API.getState();
+        openModal(
+          `Edit Barang`,
+          `
+            <form id="formEditStok" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="grid-2">
+                <div class="field">
+                  <label for="editNama">Nama Barang</label>
+                  <input id="editNama" type="text" value="${esc(item.nama)}" required />
+                </div>
+                <div class="field">
+                  <label for="editKategori">Kategori</label>
+                  <input id="editKategori" type="text" value="${esc(item.kategori)}" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="editSatuan">Satuan</label>
+                  <input id="editSatuan" type="text" value="${esc(item.satuan)}" />
+                </div>
+                <div class="field">
+                  <label for="editSupId">Pemasok</label>
+                  <select id="editSupId">
+                    ${s.suppliers.map((sup) => `<option value="${sup.id}" ${sup.id === item.supId ? "selected" : ""}>${esc(sup.namaToko)}</option>`).join("")}
+                  </select>
+                </div>
+              </div>
+              <div class="grid-3">
+                <div class="field">
+                  <label for="editStok">Sisa Stok</label>
+                  <input id="editStok" type="number" min="0" value="${item.stok}" required />
+                </div>
+                <div class="field">
+                  <label for="editStokMin">Batas Minimum</label>
+                  <input id="editStokMin" type="number" min="0" value="${item.stokMin}" required />
+                </div>
+                <div class="field">
+                  <label for="editExp">Kedaluwarsa</label>
+                  <input id="editExp" type="date" value="${esc(item.expTerdekat)}" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="editHargaBeli">Harga Beli (Rp)</label>
+                  <input id="editHargaBeli" type="number" min="0" value="${item.hargaBeli}" required />
+                </div>
+                <div class="field">
+                  <label for="editHargaJual">Harga Jual (Rp)</label>
+                  <input id="editHargaJual" type="number" min="0" value="${item.hargaJual}" required />
+                </div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+                <button type="button" class="btn" id="btnCancelEditStok">Batal</button>
+                <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+              </div>
+            </form>
+          `
+        );
+        document.getElementById("btnCancelEditStok").addEventListener("click", closeModal);
+        document.getElementById("formEditStok").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const res = API.updateProduct(pid, {
+            nama: document.getElementById("editNama").value,
+            kategori: document.getElementById("editKategori").value,
+            satuan: document.getElementById("editSatuan").value,
+            supId: document.getElementById("editSupId").value,
+            stok: document.getElementById("editStok").value,
+            stokMin: document.getElementById("editStokMin").value,
+            expTerdekat: document.getElementById("editExp").value,
+            hargaBeli: document.getElementById("editHargaBeli").value,
+            hargaJual: document.getElementById("editHargaJual").value
+          });
+          showToast(res.pesan, !res.ok);
+          if (res.ok) {
+            closeModal();
+            renderApp();
+          }
+        });
+      });
+    });
+
+    root.querySelectorAll("[data-stok-delete]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = Number(btn.dataset.stokDelete);
+        const item = items.find((x) => x.id === pid);
+        if (!item) return;
+        openModal(
+          `Hapus Barang`,
+          `
+            <p style="margin:0 0 16px;color:var(--ink);">Yakin ingin menghapus <b>${esc(item.nama)}</b> dari daftar stok barang?</p>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn" id="btnCancelDelStok">Batal</button>
+              <button type="button" class="btn btn-danger" id="btnConfirmDelStok">Ya, Hapus</button>
+            </div>
+          `
+        );
+        document.getElementById("btnCancelDelStok").addEventListener("click", closeModal);
+        document.getElementById("btnConfirmDelStok").addEventListener("click", () => {
+          const res = API.deleteProduct(pid);
+          showToast(res.pesan, !res.ok);
+          if (res.ok) {
+            closeModal();
+            renderApp();
+          }
+        });
+      });
     });
 
     root.querySelectorAll("[data-stok-plan]").forEach((btn) => {
@@ -894,7 +1309,7 @@
       ditolak: all.filter((x) => x.status === "ditolak").length
     };
     const filtered = all.filter((x) => x.status === uiState.saranTab);
-    const perPage = 4;
+    const perPage = 6;
     const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
     if (uiState.saranPage > totalPages) uiState.saranPage = totalPages;
     const pageItems = filtered.slice((uiState.saranPage - 1) * perPage, uiState.saranPage * perPage);
@@ -914,7 +1329,6 @@
           <button type="button" class="tab-btn ${uiState.saranTab === "ditolak" ? "active" : ""}" data-saran-tab="ditolak">Ditolak (${counts.ditolak})</button>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
-          <span class="muted-text">Barang yang diterima otomatis masuk ke menu <b>Rencana Belanja</b>.</span>
           <button type="button" class="btn btn-sm" id="btnGoPlanFromSaran">Lihat Rencana Belanja &rarr;</button>
         </div>
       </div>
@@ -934,7 +1348,6 @@
                               <div style="font-weight:800;font-size:1rem;">${esc(sg.namaProduk)}</div>
                               <div class="muted-text" style="font-size:0.8rem;">Toko: <b>${esc(sg.namaSupplier)}</b> &middot; Sisa stok: <b>${sg.stokSekarang} ${esc(sg.satuan)}</b></div>
                             </div>
-                            <span class="badge oranye">Saran Beli</span>
                           </div>
                           <div class="reason-box" style="margin-top:8px;">
                             <div><b>Kenapa perlu dibeli:</b> ${esc(sg.alasan)}</div>
@@ -1001,6 +1414,10 @@
             </div>`
           : ""
       }
+
+      <div class="muted-text" style="margin-top:auto;padding-top:8px;font-size:0.84rem;text-align:center;">
+        Barang yang diterima otomatis masuk ke menu <b>Rencana Belanja</b>.
+      </div>
     `;
 
     root.querySelectorAll("[data-saran-tab]").forEach((btn) => {
@@ -1017,7 +1434,8 @@
         const qtyInput = root.querySelector(`[data-sug-qty="${sugId}"]`);
         const res = API.acceptSuggestion(sugId, qtyInput ? qtyInput.value : null);
         showToast(res.pesan, !res.ok);
-        renderApp();
+        if (res.ok) navigateTo("RencanaBelanja");
+        else renderApp();
       });
     });
 
@@ -1167,7 +1585,6 @@
         <div class="card table-card">
           <div class="card-header-row" style="padding:12px 15px 8px;margin-bottom:0;border-bottom:1px solid var(--line);">
             <h2 class="section-title">Daftar Barang akan Dibeli (${plan.length} jenis)</h2>
-            <span class="muted-text">Ubah jumlah atau hapus jika ada perubahan</span>
           </div>
           <div class="table-wrap" style="overflow-y:auto;">
             ${
@@ -1179,7 +1596,7 @@
                         <th>Harga Beli</th>
                         <th>Jumlah Pembelian</th>
                         <th>Perkiraan Biaya</th>
-                        <th></th>
+                        <th style="text-align:center;">Kelola</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1205,7 +1622,13 @@
                             </div>
                           </td>
                           <td><b>${API.formatRp(it.subtotal)}</b></td>
-                          <td><button type="button" class="btn btn-sm btn-danger-outline" data-plan-del="${it.productId}">Hapus</button></td>
+                          <td>
+                            <div class="action-icon-group">
+                              <button type="button" class="btn-icon-action is-view" data-plan-view="${it.productId}" title="Lihat Detail" aria-label="Lihat detail ${esc(it.namaProduk)}">${SVG_ICON_VIEW}</button>
+                              <button type="button" class="btn-icon-action is-edit" data-plan-edit="${it.productId}" title="Edit Jumlah & Toko" aria-label="Edit ${esc(it.namaProduk)}">${SVG_ICON_EDIT}</button>
+                              <button type="button" class="btn-icon-action is-delete" data-plan-del="${it.productId}" title="Hapus" aria-label="Hapus ${esc(it.namaProduk)}">${SVG_ICON_DELETE}</button>
+                            </div>
+                          </td>
                         </tr>
                       `
                         )
@@ -1245,7 +1668,6 @@
           </div>
 
           <div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px;">
-            <div class="muted-text" style="font-size:0.8rem;">Setelah ditekan, daftar ini otomatis menjadi pesanan resmi di menu <b>Pesanan Berjalan</b>.</div>
             <button type="button" id="btnSubmitPlan" class="btn btn-primary btn-block" ${!plan.length ? "disabled" : ""}>
               Buat Pesanan Sekarang
             </button>
@@ -1255,6 +1677,73 @@
     `;
 
     document.getElementById("btnPlanAdd").addEventListener("click", openAddToPlanModal);
+
+    root.querySelectorAll("[data-plan-view]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const it = plan.find((x) => x.productId === Number(b.dataset.planView));
+        if (!it) return;
+        const sup = suppliers.find((s) => s.id === it.supId);
+        openModal(
+          "Detail Rencana Belanja",
+          `
+            <div class="detail-grid">
+              <div><span class="muted-text">Nama Barang</span><div><b>${esc(it.namaProduk)}</b></div></div>
+              <div><span class="muted-text">Toko Pemasok</span><div>${esc(sup ? sup.namaToko : "-")}</div></div>
+              <div><span class="muted-text">Harga Beli</span><div>${API.formatRp(it.hargaSatuan)} / ${esc(it.satuan)}</div></div>
+              <div><span class="muted-text">Jumlah Pembelian</span><div><b>${it.qty} ${esc(it.satuan)}</b></div></div>
+              <div><span class="muted-text">Perkiraan Biaya</span><div><b>${API.formatRp(it.subtotal)}</b></div></div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+              <button type="button" class="btn btn-primary" id="btnClosePlanDetail">Tutup</button>
+            </div>
+          `
+        );
+        document.getElementById("btnClosePlanDetail").addEventListener("click", closeModal);
+      });
+    });
+
+    root.querySelectorAll("[data-plan-edit]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const it = plan.find((x) => x.productId === Number(b.dataset.planEdit));
+        if (!it) return;
+        openModal(
+          "Edit Rencana Belanja",
+          `
+            <form id="formEditPlanItem" style="display:flex;flex-direction:column;gap:12px;">
+              <div class="field">
+                <label>Nama Barang</label>
+                <input type="text" value="${esc(it.namaProduk)}" readonly />
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="editPlanSup">Toko Pemasok</label>
+                  <select id="editPlanSup">
+                    ${suppliers.map((sup) => `<option value="${sup.id}" ${sup.id === it.supId ? "selected" : ""}>${esc(sup.namaToko)}</option>`).join("")}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="editPlanQty">Jumlah (${esc(it.satuan)})</label>
+                  <input id="editPlanQty" type="number" min="1" value="${it.qty}" required />
+                </div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+                <button type="button" class="btn" id="btnCancelEditPlan">Batal</button>
+                <button type="submit" class="btn btn-primary">Simpan</button>
+              </div>
+            </form>
+          `
+        );
+        document.getElementById("btnCancelEditPlan").addEventListener("click", closeModal);
+        document.getElementById("formEditPlanItem").addEventListener("submit", (e) => {
+          e.preventDefault();
+          API.updatePlanSupplier(it.productId, Number(document.getElementById("editPlanSup").value));
+          API.updatePlanQty(it.productId, Number(document.getElementById("editPlanQty").value));
+          closeModal();
+          showToast(`Rencana belanja ${it.namaProduk} diperbarui.`);
+          renderApp();
+        });
+      });
+    });
 
     root.querySelectorAll("[data-plan-dec]").forEach((b) => {
       b.addEventListener("click", () => {
@@ -1333,7 +1822,7 @@
                   ${suppliers.map((s) => `<option value="${s.id}" ${uiState.riwayatFilterSup == s.id ? "selected" : ""}>${esc(s.namaToko)}</option>`).join("")}
                 </select>
               </div>`
-            : `<span class="muted-text">Terhubung dengan WhatsApp toko langganan &amp; siap integrasi chatbot otomatis.</span>`
+            : ""
         }
       </div>
 
@@ -1383,7 +1872,7 @@
       return;
     }
 
-    const perPage = 4;
+    const perPage = 6;
     const totalPages = Math.max(1, Math.ceil(running.length / perPage));
     if (uiState.pesananPage > totalPages) uiState.pesananPage = totalPages;
     const pageItems = running.slice((uiState.pesananPage - 1) * perPage, uiState.pesananPage * perPage);
@@ -1406,18 +1895,13 @@
                 <div class="reason-box">
                   <div style="font-weight:700;margin-bottom:4px;">Barang yang dibeli:</div>
                   ${ord.items.map((it) => `<div>&bull; ${esc(it.nama)}: <b>${it.qty} ${esc(it.satuan)}</b> (${API.formatRp(it.qty * it.hargaSatuan)})</div>`).join("")}
-                  <div style="margin-top:5px;border-top:1px solid var(--line);padding-top:4px;display:flex;justify-content:space-between;">
-                    <span>Status WA: <b>${esc(ord.waStatus)}</b></span>
+                  <div style="margin-top:5px;border-top:1px solid var(--line);padding-top:4px;display:flex;justify-content:flex-end;">
                     <span>Total: <b>${API.formatRp(ord.totalBiaya)}</b></span>
                   </div>
                 </div>
 
-                <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="btn btn-sm btn-wa" data-wa-order="${ord.id}">Hubungi WhatsApp &amp; Bot</button>
-                  <div style="display:flex;gap:6px;">
-                    ${!isSent ? `<button type="button" class="btn btn-sm" data-ship-order="${ord.id}">Sudah Dikirim</button>` : ""}
-                    <button type="button" class="btn btn-sm btn-primary" data-recv-order="${ord.id}">&#10003; Barang Sudah Tiba</button>
-                  </div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-primary" data-recv-order="${ord.id}">&#10003; Barang Sudah Tiba</button>
                 </div>
               </div>
             `;
@@ -1554,25 +2038,41 @@
 
   function renderRiwayatPesananTab(container, completed) {
     const recap = API.getOrderRecapBySupplier();
-    const list = uiState.riwayatFilterSup === "semua" ? completed : completed.filter((o) => o.supId == uiState.riwayatFilterSup);
-    const perPage = 4;
+    const orderDateSet = new Set(completed.map((o) => o.tanggalTerima || o.tanggalBuat).filter(Boolean));
+    if (uiState.riwayatCalYear === null || uiState.riwayatCalMonth === null) {
+      const latest = completed[0] && (completed[0].tanggalTerima || completed[0].tanggalBuat);
+      const parsed = parseISOLocal(latest) || new Date();
+      uiState.riwayatCalYear = parsed.getFullYear();
+      uiState.riwayatCalMonth = parsed.getMonth();
+    }
+
+    let list = uiState.riwayatFilterSup === "semua" ? completed : completed.filter((o) => o.supId == uiState.riwayatFilterSup);
+    if (uiState.riwayatStartDate && uiState.riwayatEndDate) {
+      list = list.filter((o) => {
+        const dt = o.tanggalTerima || o.tanggalBuat || "";
+        return dt >= uiState.riwayatStartDate && dt <= uiState.riwayatEndDate;
+      });
+    }
+    const perPage = 9;
     const totalPages = Math.max(1, Math.ceil(list.length / perPage));
     if (uiState.riwayatPage > totalPages) uiState.riwayatPage = totalPages;
     const pageItems = list.slice((uiState.riwayatPage - 1) * perPage, uiState.riwayatPage * perPage);
+    const riwDateLabel = formatRangeLabelID(uiState.riwayatStartDate, uiState.riwayatEndDate);
 
     container.innerHTML = `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;flex-shrink:0;">
-        ${recap
-          .map(
-            (r) => `
-          <div class="stat-card">
-            <div class="stat-label">${esc(r.namaToko)} (${esc(r.namaPemilik)})</div>
-            <div class="stat-value" style="font-size:1.25rem;">${API.formatRp(r.totalUang)}</div>
-            <div class="stat-sub">${r.jumlahPesanan} pesanan selesai &middot; ${r.totalUnit} barang dibeli</div>
+      <div class="toolbar-row" style="justify-content:flex-start;align-items:center;position:relative;z-index:25;">
+        <div class="chart-date-picker" id="riwayatDatePicker">
+          <button type="button" class="chart-date-trigger ${uiState.riwayatCalOpen ? "is-open" : ""}" id="riwayatDateTrigger">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="3"/>
+              <path d="M16 2v4M8 2v4M3 10h18"/>
+            </svg>
+            <span>${esc(riwDateLabel)}</span>
+          </button>
+          <div class="chart-cal-popover" id="riwayatCalPopover" style="left:0;right:auto;" ${uiState.riwayatCalOpen ? "" : "hidden"}>
+            ${buildRangeCalendarHTML(orderDateSet, uiState.riwayatDraftStart, uiState.riwayatDraftEnd, { year: uiState.riwayatCalYear, month: uiState.riwayatCalMonth, prefix: "riw", resetLabel: "Semua Tanggal" })}
           </div>
-        `
-          )
-          .join("")}
+        </div>
       </div>
 
       <div class="card table-card">
@@ -1584,6 +2084,7 @@
                 <th>Toko &amp; Pemilik</th>
                 <th>Daftar Barang Dibeli</th>
                 <th>Total Belanja</th>
+                <th style="text-align:center;">Kelola</th>
               </tr>
             </thead>
             <tbody>
@@ -1595,21 +2096,26 @@
                     <tr>
                       <td>
                         <div style="font-weight:700;">${esc(ord.id)}</div>
-                        <div class="muted-text" style="font-size:0.76rem;">Tiba: ${API.formatTanggalID(ord.tanggalTerima)}</div>
+                        <div class="muted-text" style="font-size:0.76rem;">PO: ${API.formatTanggalID(ord.tanggalBuat || ord.tanggalTerima)}</div>
                       </td>
                       <td>
                         <div style="font-weight:700;">${esc(ord.namaToko)}</div>
-                        <div class="muted-text" style="font-size:0.76rem;">${esc(ord.namaPemilik)} &middot; ${esc(ord.whatsapp)}</div>
+                        <div class="muted-text" style="font-size:0.76rem;">${esc(ord.namaPemilik)}</div>
                       </td>
                       <td style="font-size:0.82rem;">
                         ${ord.items.map((it) => `${esc(it.nama)} (<b>${it.qty} ${esc(it.satuan)}</b> @ ${API.formatRp(it.hargaSatuan)})`).join(", ")}
                       </td>
                       <td><b>${API.formatRp(ord.totalBiaya)}</b></td>
+                      <td>
+                        <div class="action-icon-group">
+                          <button type="button" class="btn-icon-action is-view" data-riwayat-view="${esc(ord.id)}" title="Lihat Detail Pesanan" aria-label="Lihat detail ${esc(ord.id)}">${SVG_ICON_VIEW}</button>
+                        </div>
+                      </td>
                     </tr>
                   `
                       )
                       .join("")
-                  : `<tr><td colspan="4" style="text-align:center;padding:24px;color:var(--muted);">Belum ada pesanan selesai pada toko ini.</td></tr>`
+                  : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--muted);">Belum ada pesanan selesai pada toko ini.</td></tr>`
               }
             </tbody>
           </table>
@@ -1624,6 +2130,128 @@
         </div>
       </div>
     `;
+
+    container.querySelectorAll("[data-riwayat-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ord = list.find((o) => o.id === btn.dataset.riwayatView);
+        if (!ord) return;
+        openModal(
+          `Detail Pesanan ${ord.id}`,
+          `
+            <div class="detail-grid" style="margin-bottom:12px;">
+              <div><span class="muted-text">No. Pesanan</span><div><b>${esc(ord.id)}</b></div></div>
+              <div><span class="muted-text">Tanggal Tiba</span><div>${esc(API.formatTanggalID(ord.tanggalTerima))}</div></div>
+              <div><span class="muted-text">Toko Pemasok</span><div><b>${esc(ord.namaToko)}</b></div></div>
+              <div><span class="muted-text">Pemilik</span><div>${esc(ord.namaPemilik)}</div></div>
+            </div>
+            <div style="border-top:1px solid var(--line);padding-top:10px;font-size:0.86rem;">
+              <div class="muted-text" style="font-weight:700;margin-bottom:6px;">Daftar Barang Dibeli</div>
+              ${ord.items
+                .map(
+                  (it) => `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--line);">
+                    <span>${esc(it.nama)} (${it.qty} ${esc(it.satuan)} @ ${API.formatRp(it.hargaSatuan)})</span>
+                    <b>${API.formatRp(it.qty * it.hargaSatuan)}</b>
+                  </div>`
+                )
+                .join("")}
+              <div style="display:flex;justify-content:space-between;padding-top:8px;font-size:0.96rem;">
+                <b>Total Belanja</b>
+                <b>${API.formatRp(ord.totalBiaya)}</b>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;margin-top:14px;">
+              <button type="button" class="btn btn-primary" id="btnCloseRiwayatDetail">Tutup</button>
+            </div>
+          `
+        );
+        document.getElementById("btnCloseRiwayatDetail").addEventListener("click", closeModal);
+      });
+    });
+
+    const riwTrigger = container.querySelector("#riwayatDateTrigger");
+    const riwPopover = container.querySelector("#riwayatCalPopover");
+    if (riwTrigger && riwPopover) {
+      riwPopover.addEventListener("click", (e) => e.stopPropagation());
+      const syncRiwPopover = () => {
+        riwPopover.innerHTML = buildRangeCalendarHTML(orderDateSet, uiState.riwayatDraftStart, uiState.riwayatDraftEnd, {
+          year: uiState.riwayatCalYear,
+          month: uiState.riwayatCalMonth,
+          prefix: "riw",
+          resetLabel: "Semua Tanggal"
+        });
+        bindRiwCalInner();
+      };
+      riwTrigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        uiState.riwayatCalOpen = !uiState.riwayatCalOpen;
+        if (uiState.riwayatCalOpen) {
+          uiState.riwayatDraftStart = uiState.riwayatStartDate;
+          uiState.riwayatDraftEnd = uiState.riwayatEndDate;
+          uiState.riwayatPickStep = 0;
+          syncRiwPopover();
+        }
+        riwPopover.hidden = !uiState.riwayatCalOpen;
+        riwTrigger.classList.toggle("is-open", uiState.riwayatCalOpen);
+      });
+      const bindRiwCalInner = () => {
+        const mSel = riwPopover.querySelector("#riwMonthSelect");
+        const ySel = riwPopover.querySelector("#riwYearSelect");
+        if (mSel) mSel.onchange = () => { uiState.riwayatCalMonth = Number(mSel.value); syncRiwPopover(); };
+        if (ySel) ySel.onchange = () => { uiState.riwayatCalYear = Number(ySel.value); syncRiwPopover(); };
+        riwPopover.querySelectorAll("[data-riw-nav]").forEach((b) => {
+          b.onclick = () => {
+            const next = new Date(uiState.riwayatCalYear, uiState.riwayatCalMonth + Number(b.dataset.riwNav), 1);
+            uiState.riwayatCalYear = next.getFullYear();
+            uiState.riwayatCalMonth = next.getMonth();
+            syncRiwPopover();
+          };
+        });
+        riwPopover.querySelectorAll("[data-riw-date]").forEach((b) => {
+          b.onclick = () => {
+            const iso = b.dataset.riwDate;
+            if (uiState.riwayatPickStep === 0 || !uiState.riwayatDraftStart) {
+              uiState.riwayatDraftStart = iso;
+              uiState.riwayatDraftEnd = iso;
+              uiState.riwayatPickStep = 1;
+            } else {
+              if (iso < uiState.riwayatDraftStart) {
+                uiState.riwayatDraftEnd = uiState.riwayatDraftStart;
+                uiState.riwayatDraftStart = iso;
+              } else {
+                uiState.riwayatDraftEnd = iso;
+              }
+              uiState.riwayatPickStep = 0;
+            }
+            syncRiwPopover();
+          };
+        });
+        const resetBtn = riwPopover.querySelector("#riwResetBtn");
+        if (resetBtn) {
+          resetBtn.onclick = () => {
+            uiState.riwayatStartDate = "";
+            uiState.riwayatEndDate = "";
+            uiState.riwayatDraftStart = "";
+            uiState.riwayatDraftEnd = "";
+            uiState.riwayatPickStep = 0;
+            uiState.riwayatPage = 1;
+            uiState.riwayatCalOpen = false;
+            renderRiwayatPesananTab(container, completed);
+          };
+        }
+        const applyBtn = riwPopover.querySelector("#riwApplyBtn");
+        if (applyBtn) {
+          applyBtn.onclick = () => {
+            uiState.riwayatStartDate = uiState.riwayatDraftStart;
+            uiState.riwayatEndDate = uiState.riwayatDraftEnd || uiState.riwayatDraftStart;
+            uiState.riwayatPickStep = 0;
+            uiState.riwayatPage = 1;
+            uiState.riwayatCalOpen = false;
+            renderRiwayatPesananTab(container, completed);
+          };
+        }
+      };
+      bindRiwCalInner();
+    }
 
     document.getElementById("riwayatPrev").onclick = () => {
       if (uiState.riwayatPage > 1) {
@@ -1652,10 +2280,8 @@
                     <div style="font-weight:800;font-size:1.02rem;">${esc(sup.namaToko)}</div>
                     <div class="muted-text">Pemilik: <b>${esc(sup.namaPemilik)}</b></div>
                   </div>
-                  <span class="badge biru">Kirim ~${sup.lamaKirimHari} hari</span>
                 </div>
                 <div class="reason-box">
-                  <div><b>WhatsApp:</b> ${esc(sup.whatsapp)}</div>
                   <div><b>Alamat:</b> ${esc(sup.alamat || "-")}</div>
                   <div style="margin-top:2px;"><b>Catatan:</b> ${esc(sup.catatan || "-")}</div>
                 </div>
@@ -1779,14 +2405,8 @@
         <div class="search-input-wrap">
           <input id="hargaSearchInput" type="text" placeholder="Cari nama produk dengan cepat..." value="${esc(uiState.hargaSearch)}" />
         </div>
-        <div class="tabs-pill" style="flex-wrap:wrap;">
-          ${categories
-            .concat(["Perlu Penyesuaian"])
-            .map(
-              (cat) =>
-                `<button type="button" class="tab-btn ${uiState.hargaKategori === cat ? "active" : ""}" data-h-cat="${esc(cat)}">${esc(cat)}</button>`
-            )
-            .join("")}
+        <div class="tabs-pill">
+          <button type="button" class="tab-btn active" data-h-cat="Semua">Semua</button>
         </div>
       </div>
 
@@ -2042,7 +2662,7 @@
                   <th>Asli/Hr</th>
                   <th>Selisih</th>
                   <th>Perbaikan Pemilik</th>
-                  <th></th>
+                  <th style="text-align:center;">Kelola</th>
                 </tr>
               </thead>
               <tbody>
@@ -2069,7 +2689,10 @@
                       }
                     </td>
                     <td>
-                      <button type="button" class="btn btn-sm ${it.productId === uiState.koreksiProductId ? "btn-primary" : ""}" data-pick-koreksi="${it.productId}">Perbaiki</button>
+                      <div class="action-icon-group">
+                        <button type="button" class="btn-icon-action is-view" data-koreksi-view="${it.productId}" title="Lihat Detail" aria-label="Lihat detail ${esc(it.nama)}">${SVG_ICON_VIEW}</button>
+                        <button type="button" class="btn-icon-action is-edit ${it.productId === uiState.koreksiProductId ? "is-active-pick" : ""}" data-pick-koreksi="${it.productId}" title="Perbaiki Perkiraan" aria-label="Perbaiki ${esc(it.nama)}">${SVG_ICON_EDIT}</button>
+                      </div>
                     </td>
                   </tr>`
                   )
@@ -2146,6 +2769,31 @@
       btn.addEventListener("click", () => {
         uiState.hargaTab = btn.dataset.hargaTab;
         renderHargaProduk(root);
+      });
+    });
+
+    root.querySelectorAll("[data-koreksi-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const it = items.find((x) => x.productId === Number(btn.dataset.koreksiView));
+        if (!it) return;
+        openModal(
+          "Detail Koreksi Prediksi",
+          `
+            <div class="detail-grid">
+              <div><span class="muted-text">Produk</span><div><b>${esc(it.nama)}</b></div></div>
+              <div><span class="muted-text">Catatan</span><div>${esc(it.catatan || "-")}</div></div>
+              <div><span class="muted-text">Perkiraan / Hari</span><div><b>${it.prediksi} ${esc(it.satuan)}</b></div></div>
+              <div><span class="muted-text">Asli / Hari</span><div><b>${it.realisasi} ${esc(it.satuan)}</b></div></div>
+              <div><span class="muted-text">Selisih</span><div><b>${it.selisih >= 0 ? "+" : ""}${it.selisih}</b></div></div>
+              <div><span class="muted-text">Perbaikan Pemilik</span><div>${it.koreksi ? `<b>${it.koreksi.koreksi} ${esc(it.satuan)}/hr</b>` : "Belum diperbaiki"}</div></div>
+              ${it.koreksi && it.koreksi.alasan ? `<div style="grid-column:1 / -1;"><span class="muted-text">Alasan</span><div>${esc(it.koreksi.alasan)}</div></div>` : ""}
+            </div>
+            <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+              <button type="button" class="btn btn-primary" id="btnCloseKoreksiDetail">Tutup</button>
+            </div>
+          `
+        );
+        document.getElementById("btnCloseKoreksiDetail").addEventListener("click", closeModal);
       });
     });
 

@@ -68,11 +68,6 @@
   function resetDemo() {
     state = global.DemandWiseDummy.createInitialState();
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: "Data contoh berhasil dikembalikan ke kondisi awal." };
   }
 
@@ -167,12 +162,43 @@
     };
     s.products.unshift(product);
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: `${product.nama} berhasil ditambahkan ke stok.`, data: product };
+  }
+
+  function updateProduct(productId, payload) {
+    const s = ensureState();
+    const id = Number(productId);
+    const prod = s.products.find((p) => p.id === id);
+    if (!prod) return { ok: false, pesan: "Barang tidak ditemukan." };
+
+    const nama = String(payload.nama || "").trim();
+    if (!nama) return { ok: false, pesan: "Nama barang tidak boleh kosong." };
+
+    prod.nama = nama;
+    prod.kategori = String(payload.kategori || prod.kategori || "Umum").trim();
+    prod.satuan = String(payload.satuan || prod.satuan || "pcs").trim();
+    prod.supId = Number(payload.supId) || prod.supId;
+    prod.stok = Math.max(0, Number(payload.stok) || 0);
+    prod.stokMin = Math.max(0, Number(payload.stokMin) || 0);
+    prod.hargaBeli = Math.max(0, Number(payload.hargaBeli) || 0);
+    prod.hargaJual = Math.max(0, Number(payload.hargaJual) || 0);
+    if (payload.expTerdekat) prod.expTerdekat = String(payload.expTerdekat);
+
+    saveState();
+    return { ok: true, pesan: `Data ${prod.nama} berhasil diperbarui.`, data: prod };
+  }
+
+  function deleteProduct(productId) {
+    const s = ensureState();
+    const id = Number(productId);
+    const idx = s.products.findIndex((p) => p.id === id);
+    if (idx === -1) return { ok: false, pesan: "Barang tidak ditemukan." };
+
+    const [removed] = s.products.splice(idx, 1);
+    s.shoppingSuggestions = (s.shoppingSuggestions || []).filter((sg) => sg.productId !== id);
+    s.shoppingPlan = (s.shoppingPlan || []).filter((pl) => pl.productId !== id);
+    saveState();
+    return { ok: true, pesan: `${removed.nama} berhasil dihapus dari daftar stok.` };
   }
 
   // ------------------------------------------------------------------
@@ -228,16 +254,26 @@
       }
     }
 
-    const todayRow = s.dailySales.find((d) => d.tanggal === s.today);
-    if (todayRow) {
-      todayRow.penjualan += totalJual;
-      todayRow.modalBarang += totalModal;
-      todayRow.untungJualan = todayRow.penjualan - todayRow.modalBarang;
-      todayRow.jumlahTransaksi += 1;
+    const now = new Date();
+    const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    let todayRow = s.dailySales.find((d) => d.tanggal === todayISO);
+    if (!todayRow) {
+      todayRow = {
+        tanggal: todayISO,
+        penjualan: 0,
+        modalBarang: 0,
+        untungJualan: 0,
+        jumlahTransaksi: 0
+      };
+      s.dailySales.push(todayRow);
+      s.dailySales.sort((a, b) => (a.tanggal < b.tanggal ? -1 : a.tanggal > b.tanggal ? 1 : 0));
     }
+    todayRow.penjualan += totalJual;
+    todayRow.modalBarang += totalModal;
+    todayRow.untungJualan = todayRow.penjualan - todayRow.modalBarang;
+    todayRow.jumlahTransaksi += 1;
 
     const trxId = `TRX-${105 + s.recentSales.length}`;
-    const now = new Date();
     const waktu = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     s.recentSales.unshift({
       id: trxId,
@@ -249,10 +285,10 @@
     if (s.recentSales.length > 8) s.recentSales.pop();
 
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
+    postApi("/penjualan", {
+      items,
+      metodeBayar: metodeBayar || "Tunai",
+      uangDiterima
     });
     return {
       ok: true,
@@ -307,11 +343,6 @@
       });
     }
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: `${prod.nama} (${qty} ${prod.satuan}) masuk ke Rencana Belanja.` };
   }
 
@@ -323,11 +354,6 @@
     sg.status = "ditolak";
     sg.alasanTolak = String(reason || "Belum perlu beli sekarang").trim();
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: `Saran untuk ${prod ? prod.nama : "barang"} ditolak.` };
   }
 
@@ -338,11 +364,6 @@
     sg.status = "menunggu";
     sg.alasanTolak = "";
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: "Saran dikembalikan ke daftar tunggu." };
   }
 
@@ -391,11 +412,6 @@
       });
     }
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: `${prod.nama} (${q} ${prod.satuan}) ditambahkan ke Rencana Belanja.` };
   }
 
@@ -421,11 +437,6 @@
       if (item) item.qty = q;
     }
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: "Jumlah belanja diperbarui." };
   }
 
@@ -434,11 +445,6 @@
     const pid = Number(productId);
     s.shoppingPlan = s.shoppingPlan.filter((x) => x.productId !== pid);
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: "Barang dihapus dari Rencana Belanja." };
   }
 
@@ -483,11 +489,6 @@
 
     s.shoppingPlan = [];
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return {
       ok: true,
       pesan: `${createdIds.length} pesanan baru dibuat (${createdIds.join(", ")}) dan masuk ke Pesanan Berjalan.`
@@ -569,11 +570,6 @@
     };
     s.suppliers.push(sup);
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: `Toko langganan ${sup.namaToko} berhasil disimpan.`, data: sup };
   }
 
@@ -623,11 +619,6 @@
     }
 
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: "Pesan WhatsApp berhasil dikirim." };
   }
 
@@ -638,11 +629,6 @@
     ord.status = "dikirim";
     ord.tanggalKirim = tanggalKirim || addDays(s.today, 1);
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: `Status pesanan ${orderId} diperbarui: Dalam Pengiriman.` };
   }
 
@@ -669,11 +655,6 @@
       if (sug) sug.status = "diterima";
     }
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: `Barang pesanan ${orderId} sudah diterima! Stok toko otomatis bertambah.` };
   }
 
@@ -783,11 +764,6 @@
     const lama = prod.hargaJual;
     prod.hargaJual = harga;
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return {
       ok: true,
       pesan: `Harga ${prod.nama} diubah dari ${formatRp(lama)} menjadi ${formatRp(harga)} (${sourceLabel || "diperbarui"}).`
@@ -863,11 +839,6 @@
       catatan: (payload.catatan || "").trim()
     });
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: `Pengeluaran ${payload.kategori.trim()} sebesar ${formatRp(jml)} dicatat.` };
   }
 
@@ -1140,11 +1111,6 @@
       acc.kota = s.user.kota;
     }
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return { ok: true, pesan: "Data toko berhasil diperbarui." };
   }
 
@@ -1164,11 +1130,20 @@
     return `${sign}Rp ${Math.round(abs)}`;
   }
 
+  function formatTanggalDariDate(d) {
+    if (!(d instanceof Date) || isNaN(d.getTime())) return "-";
+    return `${d.getDate()} ${NAMA_BULAN[d.getMonth()]} ${d.getFullYear()}`;
+  }
+
   function formatTanggalID(iso) {
     if (!iso) return "-";
     const d = new Date(iso + "T00:00:00");
     if (isNaN(d.getTime())) return iso;
-    return `${d.getDate()} ${NAMA_BULAN[d.getMonth()]} ${d.getFullYear()}`;
+    return formatTanggalDariDate(d);
+  }
+
+  function formatTanggalHariIniID() {
+    return formatTanggalDariDate(new Date());
   }
 
   // ------------------------------------------------------------------
@@ -1269,11 +1244,6 @@
       s.forecastCorrections.unshift(entry);
     }
     saveState();
-    postApi("/koreksi", {
-      produkId: p.id,
-      koreksi: entry.koreksi,
-      alasan: entry.alasan
-    });
     return {
       ok: true,
       pesan: `Perbaikan perkiraan untuk ${p.nama} berhasil disimpan.`
@@ -1288,6 +1258,8 @@
     getStockSummary,
     getStockCategory,
     addProduct,
+    updateProduct,
+    deleteProduct,
     recordSale,
     getShoppingSuggestions,
     acceptSuggestion,
@@ -1325,6 +1297,7 @@
     updateUserProfile,
     formatRp,
     formatRpShort,
-    formatTanggalID
+    formatTanggalID,
+    formatTanggalHariIniID
   };
 })(window);
